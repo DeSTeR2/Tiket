@@ -1,0 +1,38 @@
+name: Квитки до Львова
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: tickets
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    env:
+      TZ: Europe/Kyiv
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          pip install playwright
+          playwright install --with-deps chromium
+      - name: Шукати квитки
+        env:
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+        run: python -u uz_tickets.py --watch 10 --max-hours 5 --email
+      - name: Запустити наступну зміну
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$(date +%F)" < "2026-12-28" ]]; then
+            gh workflow run tickets.yml --ref "${{ github.ref_name }}"
+          fi
