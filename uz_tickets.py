@@ -284,14 +284,20 @@ class Site:
 
     def _check_block(self):
         text = (self.page.title() + " " + self.page.inner_text("body")[:3000]).lower()
-        if re.search(r"captcha|капча|just a moment|verify you are human|не робот|access denied|too many requests", text):
+        if re.search(r"captcha|капча|just a moment|verify you are human|не робот|access denied|too many requests"
+                     r"|перевірка безпеки|трохи зачекайте|що ви не бот", text):
             raise Blocked
 
     def _open(self, src, dst, day):
         url = f"{BASE}/search-trips/{STATIONS[src]}/{STATIONS[dst]}/list?startDate={day}"
-        self.page.goto(url, wait_until="domcontentloaded", timeout=45_000)
+        resp = self.page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+        # Сторінка захисту сама не зникає, тож чекати на рейси немає сенсу.
+        if resp and (resp.status in (403, 429) or resp.headers.get("cf-mitigated") == "challenge"):
+            raise Blocked
+        if resp and resp.status >= 500:
+            raise PWError(f"сервер відповів помилкою {resp.status}")
         try:
-            state = self.page.wait_for_function(JS_READY, timeout=30_000).json_value()
+            state = self.page.wait_for_function(JS_READY, timeout=60_000).json_value()
         except PWTimeout:
             self._check_block()
             raise
@@ -308,7 +314,7 @@ class Site:
         self.log(f"{src} → {dst}, {day:%d.%m}")
         raw = None
         for attempt in (1, 2):
-            time.sleep(self.opts.pause)
+            time.sleep(self.opts.pause if attempt == 1 else max(15, self.opts.pause))
             try:
                 raw = self.page.evaluate(JS_TRIPS) if self._open(src, dst, day) else []
                 self.failed_in_row = 0
@@ -731,6 +737,10 @@ def main() -> int:
         except Blocked:
             print("\n⛔ Сайт просить підтвердити, що ви не робот, або обмежив доступ. Скрипт зупинено.\n"
                   "   Відкрийте booking.uz.gov.ua у звичайному браузері та спробуйте пізніше.", file=sys.stderr)
+            if mailer:
+                mailer.send("⛔ Стеження за квитками зупинено",
+                            f"{datetime.now():%d.%m.%Y %H:%M}: сайт УЗ увімкнув перевірку «я не робот» і не пускає скрипт.\n"
+                            f"Нових листів про квитки не буде. Перевіряйте вручну: {BASE}")
             return 2
         except KeyboardInterrupt:
             return 0
